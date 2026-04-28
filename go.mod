@@ -1,3 +1,3 @@
-module github.com/my-github-username/gona
+module github.com/wumuhengze/gona
 
 go 1.21
