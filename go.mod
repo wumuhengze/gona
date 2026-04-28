@@ -1,3 +1,3 @@
 module github.com/wumuhengze/gona
 
-go 1.21
+go 1.26.1
