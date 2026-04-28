@@ -41,12 +41,16 @@ Gona 是一个轻量级、高性能的 Go Web 框架，提供路由管理、中�
 
 ```bash
 go get github.com/wumuhengze/gona
+go get go.uber.org/zap
 ```
 
 或在 `go.mod` 中添加：
 
 ```go
-require github.com/wumuhengze/gona latest
+require (
+    github.com/wumuhengze/gona latest
+    go.uber.org/zap latest
+)
 ```
 
 ---
@@ -634,6 +638,218 @@ app.GET("/panic", func(c *gona.Context) {
     panic("Something went wrong!")
     // 会被 Recovery 中间件捕获，返回 500 错误
 })
+```
+
+---
+
+## 日志系统
+
+Gona 集成了 Uber 的 Zap 日志库，提供高性能、结构化、彩色输出的日志功能。
+
+### 初始化日志器
+
+在应用启动时初始化全局日志器：
+
+```go
+package main
+
+import (
+    "github.com/wumuhengze/gona"
+)
+
+func main() {
+    // 初始化 Zap 日志器
+    if err := gona.InitLogger(gona.LogConfig{
+        Level:      "debug",    // 日志级别: debug, info, warn, error
+        Encoding:   "console",  // 输出格式: console（彩色）, json
+        OutputPath: "stdout",   // 输出位置: stdout, stderr, 或文件路径
+    }); err != nil {
+        panic(err)
+    }
+    
+    app := gona.New()
+    app.Run(":8080")
+}
+```
+
+### 日志级别
+
+- `debug` - 调试信息
+- `info` - 一般信息（默认）
+- `warn` / `warning` - 警告信息
+- `error` - 错误信息
+- `dpanic` - 严重错误（开发模式下 panic）
+- `panic` - 恐慌
+- `fatal` - 致命错误
+
+### 使用全局日志函数
+
+#### 结构化日志（推荐）
+
+```go
+import "go.uber.org/zap"
+
+// Info 日志
+gona.Info("User logged in", 
+    zap.String("username", "john"),
+    zap.Int("user_id", 123),
+)
+
+// Error 日志
+gona.Error("Database connection failed",
+    zap.String("host", "localhost"),
+    zap.Int("port", 5432),
+    zap.Error(err),
+)
+
+// Debug 日志
+gona.Debug("Processing request",
+    zap.String("method", "GET"),
+    zap.String("path", "/api/users"),
+)
+```
+
+#### Printf 风格日志
+
+```go
+// Info 日志
+gona.Infof("Server starting on port %d", 8080)
+
+// Error 日志
+gona.Errorf("Failed to connect to %s: %v", host, err)
+
+// Debug 日志
+gona.Debugf("Processing %d items", count)
+```
+
+#### 键值对风格日志
+
+```go
+// Infow - Info with keys and values
+gona.Infow("Request processed",
+    "method", "POST",
+    "path", "/api/users",
+    "duration", "123ms",
+    "status", 201,
+)
+
+// Errorw - Error with keys and values
+gona.Errorw("Operation failed",
+    "operation", "create_user",
+    "error", err,
+    "retry_count", 3,
+)
+```
+
+### 在请求处理器中使用日志
+
+#### 使用上下文关联的日志器
+
+Context 提供了 `Logger()` 方法，会自动添加请求 ID 等字段：
+
+```go
+app.POST("/users", func(c *gona.Context) {
+    var user User
+    if err := c.BindJSON(&user); err != nil {
+        // 记录错误
+        c.LogError(err, "Failed to parse user data")
+        c.AbortWithError(400, "Invalid JSON")
+        return
+    }
+    
+    // 使用上下文日志器
+    c.Logger().Info("User created",
+        zap.String("name", user.Name),
+        zap.String("email", user.Email),
+    )
+    
+    c.JSON(201, user)
+})
+```
+
+#### 记录请求信息
+
+```go
+app.GET("/users", func(c *gona.Context) {
+    start := time.Now()
+    
+    // ... 处理逻辑 ...
+    
+    // 记录请求详情
+    c.LogRequest(start)
+})
+```
+
+### Logger 中间件
+
+Gona 的 Logger 中间件已集成 Zap，自动记录每个请求的详细信息：
+
+```go
+app.Use(gona.Logger())
+
+// 输出示例（彩色）：
+// 2026-04-28 15:04:05.123	INFO	HTTP Request	{"status": 200, "method": "GET", "path": "/api/users", "duration": "1.234ms", "ip": "127.0.0.1:54321"}
+```
+
+### Recovery 中间件
+
+Recovery 中间件也使用 Zap 记录 panic 信息：
+
+```go
+app.Use(gona.Recovery())
+
+// Panic 时输出：
+// 2026-04-28 15:04:05.123	ERROR	PANIC recovered	{"panic_value": "runtime error", "method": "GET", "path": "/api/test"}
+```
+
+### 自定义日志配置
+
+#### 输出到文件
+
+```go
+if err := gona.InitLogger(gona.LogConfig{
+    Level:      "info",
+    Encoding:   "json",     // JSON 格式适合文件存储
+    OutputPath: "./app.log", // 输出到文件
+}); err != nil {
+    panic(err)
+}
+```
+
+#### 不同环境使用不同配置
+
+```go
+// 开发环境
+if os.Getenv("ENV") == "development" {
+    gona.InitLogger(gona.LogConfig{
+        Level:      "debug",
+        Encoding:   "console",
+        OutputPath: "stdout",
+    })
+} else {
+    // 生产环境
+    gona.InitLogger(gona.LogConfig{
+        Level:      "info",
+        Encoding:   "json",
+        OutputPath: "./logs/app.log",
+    })
+}
+```
+
+### 彩色输出效果
+
+控制台彩色输出会根据日志级别显示不同颜色：
+
+- **DEBUG** - 蓝色
+- **INFO** - 绿色
+- **WARN** - 黄色
+- **ERROR** - 红色
+- **DPANIC/PANIC/FATAL** - 红色加粗
+
+示例输出：
+```
+2026-04-28 15:04:05.123	INFO	HTTP Request	{"status": 200, "method": "GET", "path": "/api/users", "duration": "1.234ms"}
+2026-04-28 15:04:05.456	ERROR	PANIC recovered	{"panic_value": "test panic", "method": "GET", "path": "/api/test"}
 ```
 
 ---

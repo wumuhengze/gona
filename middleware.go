@@ -4,7 +4,7 @@ package gona
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"log"
+	"go.uber.org/zap"
 	"time"
 )
 
@@ -30,40 +30,31 @@ func (e *Engine) Use(mws ...MiddlewareFunc) {
 // 内置中间件
 // ------------------------------------------------------------
 
-// Logger 中间件：记录请求方法、路径、耗时和状态码
-// 注意：需要 Context 中能获取到 StatusCode（在 WriteHeader 时记录）
+// Logger 中间件：使用 Zap 记录请求方法、路径、耗时和状态码（彩色输出）
 func Logger() MiddlewareFunc {
 	return func(next HandlerFunc) HandlerFunc {
 		return func(c *Context) {
 			start := time.Now()
 			// 执行后续处理
 			next(c)
-			// 获取状态码（如果未显式设置，默认为 200）
-			status := c.StatusCode
-			if status == 0 {
-				status = 200
-			}
-			// 日志格式: 2025/04/28 15:04:05 [Gona] 200 | 2.345ms | GET /api/users
-			log.Printf("[Gona] %3d | %8v | %s %s",
-				status,
-				time.Since(start),
-				c.Request.Method,
-				c.Request.URL.Path,
-			)
+			// 记录请求日志
+			c.LogRequest(start)
 		}
 	}
 }
 
-// Recovery 中间件：捕获 panic，返回 500 Internal Server Error
-// 与 error.go 中的 Recovery 功能一致，这里提供完整实现以确保 middleware.go 自包含
-// 如果已经在 error.go 中定义了 Recovery，可以避免重复；若无，则取消注释即可。
+// Recovery 中间件：捕获 panic，使用 Zap 记录错误并返回 500 Internal Server Error
 func Recovery() MiddlewareFunc {
 	return func(next HandlerFunc) HandlerFunc {
 		return func(c *Context) {
 			defer func() {
 				if r := recover(); r != nil {
-					// 记录 panic 信息（可选）
-					log.Printf("PANIC recovered: %v", r)
+					// 使用 Zap 记录 panic 信息
+					Error("PANIC recovered",
+						zap.Any("panic_value", r),
+						zap.String("method", c.Request.Method),
+						zap.String("path", c.Request.URL.Path),
+					)
 					// 返回 500 错误
 					c.AbortWithStatusJSON(500, map[string]interface{}{
 						"error":   "Internal Server Error",
